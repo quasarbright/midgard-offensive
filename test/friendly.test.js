@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { V, fresh, input, run } from './help.js';
-import { BURST, GRAND, HEARTS, HEX, SCORE } from '../src/config.js';
+import { BURST, GRAND, HEX, SCORE } from '../src/config.js';
 import { THREE } from '../src/math.js';
 import { GOWNS } from '../src/witch.js';
 import { HexArt } from '../src/art/hex.js';
@@ -34,7 +34,11 @@ for (const [way, set] of Object.entries(WAYS)) for (const [who, add] of Object.e
   const log = go(g, 30, each || undefined), kills = log.filter((e) => e.type === 'kill'), k = kills[0];
   assert.ok(o.dead && kills.length === 1 && k.giant === o, log.map((e) => e.type).join());
   assert.equal(k.bonuses.friendly, SCORE.friendly); assert.ok(bonusLines(k.bonuses).some(([name]) => name === 'Friendly Fire'), 'it has to be named on screen');
-  assert.equal(g.kills, 1, 'it counts for what comes next'); assert.equal(g.streak, 1); assert.equal(g.score, k.points); assert.ok(g.player.tank >= BURST.kill * BURST.cost - 1e-6, 'and fills her runes'); assert.equal(g.hearts, Math.min(HEARTS.full, 1 + HEARTS.kill));
+  assert.equal(g.kills, 1, 'it counts for what comes next'); assert.equal(g.streak, 1); assert.equal(g.score, k.points); assert.ok(g.player.tank >= BURST.kill * BURST.cost - 1e-6, 'and fills her runes'); assert.equal(g.hearts, 1, 'but gives no heart back'); assert.ok(!log.some((e) => e.type === 'healed'));
+});
+// Mike, 2027-01-02: "we shouldn't get health back for friendly fire, because when there's so many enemies, it's pretty much just a friendly fire fest." What she sends back herself still heals.
+test('A kill with something she sent back still gives a heart, whoever it was meant for', () => {
+  for (const own of [true, false]) { const g = open(fresh(AT.clone())), o = WHO.giant(g); g.hearts = 1; g.sentCut(o, 'neckSpot', V(0, 0, 1), own ? o : WHO.witch(g)); assert.ok(o.dead); assert.equal(g.hearts, 2); }
 });
 // Mike: "just saw sliced and iced when i didn't kill anything".
 test('A kill she had no part in is called Friendly Fire, never a slash of hers', () => {

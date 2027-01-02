@@ -198,7 +198,7 @@ export const CAMERA = {
 // All in radians. `turn`, `nod` and `roll` are the fastest it goes each way, a second, and `start` how quickly it gets there. `far`: how far round it turns; `up` and `down`; `tilt`: how far its ear goes to its shoulder, which carries the face on past where the turn stops.
 export const HEAD = { turn: 1.75, nod: 1.4, roll: 1.2, start: 11, far: 1.25, up: 1.05, down: 0.75, tilt: 0.62, lean: 0.16 };
 export const WATCH = { sees: 38, view: 1.15, speed: 8, path: 4, keep: 6, ahead: 2.2, wide: 0.95 };
-// Her hearts. Mike: "botw-like hearts". What each blow takes, and what each kill gives back. A grab never takes the last one, since being eaten is what kills you there. A bite and a stomp kill at once.
+// Her hearts. Mike: "botw-like hearts". What each blow takes, and what each kill of her own gives back (Friendly Fire gives none). A grab never takes the last one, since being eaten is what kills you there. A bite and a stomp kill at once.
 export const HEARTS = { full: 4, /* Mike, 2027-01-01: "Let's give 4 hearts". It was 3 */ kick: 2, beam: 2, spell: 1, crash: 1, wolf: 1, grab: 1, swat: 1, spear: 1, breath: 1, kill: 1 };
 export const GIANT = {
   reach: 7.1, nearEnough: 5.5, chaseSpeed: 6, wanderSpeed: 5,

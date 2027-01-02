@@ -5,6 +5,8 @@ import { V, charge, fresh, run } from './help.js';
 import { SCENES } from '../src/scenes.js';
 import { readFileSync } from 'node:fs';
 import { diedAs } from '../src/effects.js';
+import { shatter } from '../src/hud.js';
+import { Winder } from '../src/wind.js';
 import { HEARTS, SCORE, SPAWN } from '../src/config.js';
 
 const hit = (g, kind, t = g.addGiant(V(0, 0, 60), 0)) => { t.roam = () => {}; g.player.stun = null; g.player.stunSafe = -9; g.knock(kind, t, V(0, 0, 1)); return t; };
@@ -58,3 +60,11 @@ test('The word is up the moment the last heart goes, whatever took it, and stays
 });
 // Mike, 2027-01-01: "no 'frozen' or 'stunned' other than on death".
 test('The screen only says Frozen when she dies of it, and never Stunned', async () => { const { readFileSync } = await import('node:fs'); for (const f of ['hud', 'main', 'tutorial', 'effects', 'replay']) { const said = readFileSync(new URL(`../src/${f}.js`, import.meta.url), 'utf8').match(/['"`](Frozen|Stunned)\b/g) || []; assert.equal(said.length, f === 'effects' ? 1 : 0, f); } });
+// Mike, 2027-01-02: "my first and last heart existed, but not my middle two". Leaving or scrubbing a replay stops every animation on the screen, and a heart that was just breaking stayed there, whole.
+test('A breaking heart never leaves its splinters behind, whether the break plays out or a replay stops it', () => {
+  for (const how of ['plays out', 'stopped']) {
+    const going = new Set(), gem = () => ({ width: 64, height: 64, style: {}, classList: { add() {} }, getContext: () => ({ drawImage() {} }), cloneNode: () => gem(), remove() { kids.delete(this); },
+      animate() { const a = { effect: { getComputedTiming: () => ({ endTime: 600 }) }, pause() {}, finish() { a.onfinish?.(); }, cancel() { going.delete(a); a.oncancel?.(); } }; going.add(a); return a; } }), kids = new Set(), whole = gem(), was = globalThis.document; globalThis.window = {}; globalThis.document = { getElementById: () => ({ getAnimations: () => [...going] }) };
+    try { shatter({ querySelector: () => whole, append: (b) => kids.add(b) }); assert.equal(kids.size, 8); const w = new Winder({ getAnimations: () => [] }); w.wind(0); if (how === 'stopped') w.cancel(); else w.wind(1); assert.equal(kids.size, 0, how); } finally { globalThis.document = was; delete globalThis.window; }
+  }
+});
