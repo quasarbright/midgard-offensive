@@ -68,3 +68,7 @@ test('A breaking heart never leaves its splinters behind, whether the break play
     try { shatter({ querySelector: () => whole, append: (b) => kids.add(b) }); assert.equal(kids.size, 8); const w = new Winder({ getAnimations: () => [] }); w.wind(0); if (how === 'stopped') w.cancel(); else w.wind(1); assert.equal(kids.size, 0, how); } finally { globalThis.document = was; delete globalThis.window; }
   }
 });
+test('Losing a heart never makes the next one swell as if she had gained it', async () => {
+  const { Hud } = await import('../src/hud.js'), on = new Set(['more']), was = globalThis.document; globalThis.document = { getElementById: () => ({ getBoundingClientRect() {}, classList: { contains: (n) => on.has(n), add: (n) => on.add(n), remove: (...n) => n.forEach((x) => on.delete(x)) } }) };
+  try { const hud = Object.create(Hud.prototype); hud.effects = {}; hud.react({ type: 'hurt' }, fresh()); assert.deepEqual([...on], ['hit']); hud.react({ type: 'healed' }, fresh()); assert.ok(on.has('more')); } finally { globalThis.document = was; }
+});
