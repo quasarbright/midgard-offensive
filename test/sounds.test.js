@@ -60,3 +60,18 @@ test("Beli's war shout is another voice than a warrior's, longer, and a clip of 
   const his = shout(), king = shout({ size: 5.5 }); assert.ok(!king.names.some((n) => his.names.includes(n)), `${king.names}`); assert.ok(king.T > his.T * 1.4);
   assert.match(readFileSync(new URL('../tools/film-sound.js', import.meta.url), 'utf8'), /balls: t\.balls/);
 });
+
+// Mike, 2027-01-02, at 212 kills: "sound cut out towards the end". Chains that had ended were still worked out, more of them every second.
+test('What’s made for a sound is unplugged once all of it has ended, and never before', async () => {
+  const { Sound, OVER } = await import('../src/sound.js'), s = new Sound(), off = [], node = (n) => () => ({ n, stop() {}, disconnect() { off.push(n); } }), c = s.ctx = { currentTime: 0, createGain: node('gain'), createBiquadFilter: node('filter'), createStereoPanner: node('pan'), createDelay: node('delay'), createWaveShaper: node('bend'), createBufferSource: node('clip'), createOscillator: node('tone') };
+  s.batch = { nodes: [], open: 0, end: 0 }; s.batches = [s.batch]; s.keepTrack(c); const at = (t) => { c.currentTime = t; s.unplug(t); };
+  c.createGain(); c.createBufferSource().stop(2); c.createOscillator().stop(5); s.newBatch(); c.createOscillator(); s.lasting = true; c.createDelay(); s.lasting = false; s.newBatch(); c.createBiquadFilter(); c.createBufferSource().stop(1);
+  at(1 + OVER.after + 0.01); assert.deepEqual(off, ['filter', 'clip'], 'only the one that’s over'); at(4.9); assert.equal(off.length, 2, 'a part of it still sounds'); at(5 + OVER.after + 0.3); assert.deepEqual(off.slice(2), ['gain', 'clip', 'tone']);
+  at(900); assert.equal(off.length, 5, 'one that was never told to stop plays on, and so does a tape'); assert.equal(s.batches.length, 2);
+});
+test('A sound that’s only turned down is left alone, and after a good while it may be made anew again', async () => {
+  const { Sound, ALIVE } = await import('../src/sound.js'), s = new Sound(); let now = 100, made = 0; s.ctx = { state: 'running', currentTime: 5 }; s.anew = () => { made++; s.again = (s.again || 0) + 1; s.look = null; }; s.sounding = () => 20; s.ear = { fftSize: 8, getFloatTimeDomainData: (d) => d.fill(0) };
+  const go = (n, pace = 1) => { for (let i = 0; i < n; i++) { now += 1.01; s.ctx.currentTime += 1.01 * pace; s.watch(now); } };
+  s.volume = 0; go(20); assert.equal(made, 0); s.volume = 0.7; go(60); assert.equal(made, ALIVE.most); s.ear.getFloatTimeDomainData = (d) => d.forEach((_, i) => { d[i] = i / 9; }); go(ALIVE.well + 2); s.ear.getFloatTimeDomainData = (d) => d.fill(0.2); s.sounding = () => 0; go(2); assert.equal(made, ALIVE.most + 1, 'stuck on one number is silence too, and it’s noticed at once');
+  s.ear = null; go(2, 0.9); const her = { pos: { distanceTo: () => 20 } }; s.sounding = () => 40; s.ctx.currentTime += 0.1; assert.ok(!s.fits({ type: 'step', point: { distanceTo: () => 20 } }, her), 'it can’t keep up, so fewer play'); assert.ok(s.fits({ type: 'hurt' }, her)); assert.ok(s.health().split(',').length <= ALIVE.kept);
+});

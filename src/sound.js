@@ -44,7 +44,9 @@ const THERE = ['attach', 'alerted', 'shed', 'step', 'burrow', 'grip', 'seated', 
 // What's left his hands, or only happened near him, doesn't move with him.
 const LOOSE = ['firehit', 'spearhit', 'seek', 'spellbreak', 'shardbreak', 'ballbreak', 'skid', 'plowed', 'raise', 'beamback', 'parryready', 'limbbreak', 'step', 'drop'];
 // Is the sound still alive? Looked at every `every` s of play. `slow`: its clock has fallen behind by this much; `tries`: how often in a row before it's started again, and then made anew.
-export const ALIVE = { every: 1, slow: 0.7, nudge: 2, anew: 4, quiet: 3, most: 5 };
+export const ALIVE = { every: 1, slow: 0.7, nudge: 2, anew: 4, quiet: 3, most: 5, tight: 0.93, thin: 10, well: 30, kept: 40 }; // below `tight` the machine can't keep up, and for `thin` s half as many sounds play; after `well` good looks in a row it may be made anew `most` times again; the last `kept` looks go along with a copied clip
+// What's over is unplugged: looked for every `every` s, `after` s past its end, when its filters have rung out.
+export const OVER = { every: 0.25, after: 0.5 };
 export class Sound {
   constructor(volume = 0.7, small = false) { this.volume = volume; this.small = small; this.ctx = null; this.clips = {}; this.files = typeof fetch === 'function' && typeof window !== 'undefined' ? (small ? MENU_CLIPS.map((n) => [n, `${n}.wav`]) : [...CLIPS.map((n) => [n, `${n}.wav`])]).map(([n, file]) => [n, fetch(new URL(`../audio/${file}`, import.meta.url)).then((q) => (q.ok ? q.arrayBuffer() : null)).catch(() => null)]) : []; }
   start() {
@@ -62,10 +64,10 @@ export class Sound {
     this.rush = loop('bandpass', 1500, 0.4); this.drum = loop('lowpass', 210, 0.8);
     this.reel = c.createGain(); this.reel.gain.value = 0; this.reelTone = c.createBiquadFilter(); this.reelTone.type = 'lowpass'; this.reelTone.frequency.value = 3200; this.reelTone.connect(this.reel).connect(this.main);
      // the current in her axes while they're blue
-    this.ready = Promise.all([decode(), this.pulled]).then(() => { const O = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!this.clips.drag) return; const q = this.reelRun = c.createBufferSource(); q.buffer = this.clips.drag; q.loop = true; q.connect(this.reelTone); q.start(); this.steady.push(q); });
-    this.cable = [null, null]; this.voices = [];
+    this.ready = Promise.all([decode(), this.pulled]).then(() => { const O = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!this.clips.drag) return; this.lasting = true; const q = this.reelRun = c.createBufferSource(); this.lasting = false; q.buffer = this.clips.drag; q.loop = true; q.connect(this.reelTone); q.start(); this.steady.push(q); });
+    this.cable = [null, null]; this.voices = []; this.batch = { nodes: [], open: 0, end: 0 }; this.batches = [this.batch];
     // An echo off the houses, for voices and the biggest breaks.
-    this.room = c.createGain(); this.room.gain.value = 0.32; const soft = c.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1500; for (const [d, v] of [[0.17, 1], [0.33, 0.55], [0.52, 0.28]]) { const l = c.createDelay(1), g = c.createGain(); l.delayTime.value = d; g.gain.value = v; this.room.connect(l).connect(g).connect(soft); } soft.connect(this.main);
+    this.room = c.createGain(); this.room.gain.value = 0.32; const soft = c.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1500; for (const [d, v] of [[0.17, 1], [0.33, 0.55], [0.52, 0.28]]) { const l = c.createDelay(1), g = c.createGain(); l.delayTime.value = d; g.gain.value = v; this.room.connect(l).connect(g).connect(soft); } soft.connect(this.main); this.keepTrack(c);
   }
   setVolume(v) { this.volume = v; if (this.ctx) for (const o of [this.main, this.past]) o.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02); }
   pause() { this.paused = true; if (this.ctx) this.ctx.suspend(); }
@@ -73,21 +75,38 @@ export class Sound {
   watch(now = performance.now() / 1000) {
     const c = this.ctx, was = this.look; if (this.paused || !c || c.startRendering) { this.look = null; return; }
     if (!was || now - was.now > 3 * ALIVE.every) { this.look = { now, at: c.currentTime, bad: 0, quiet: 0 }; return; } if (now - was.now < ALIVE.every) return;
-    let broken = false, silent = false; if (this.ear) { const d = this.heardNow ||= new Float32Array(this.ear.fftSize); this.ear.getFloatTimeDomainData(d); broken = !d.every(Number.isFinite); silent = !broken && d.every((x) => x === 0) && this.sounding() > 9; }
-    const slow = c.state !== 'running' || c.currentTime - was.at < ALIVE.slow * (now - was.now); this.look = { now, at: c.currentTime, bad: slow ? was.bad + 1 : 0, quiet: silent ? was.quiet + 1 : 0 };
+    let broken = false, silent = false, level = 0; if (this.ear) { const d = this.heardNow ||= new Float32Array(this.ear.fftSize); this.ear.getFloatTimeDomainData(d); broken = !d.every(Number.isFinite); level = Math.max(...d) - Math.min(...d); broken ||= level < 1e-6 && Math.abs(d[0]) > 0.01; /* stuck on one number: a part went past every limit, and nothing is heard */ silent = !broken && this.volume > 0 && level < 1e-6 && this.sounding() > 9; }
+    const pace = (c.currentTime - was.at) / (now - was.now), slow = c.state !== 'running' || pace < ALIVE.slow; if (pace < ALIVE.tight) this.thin = c.currentTime + ALIVE.thin;
+    this.well = slow || silent || broken ? 0 : (this.well || 0) + 1; if (this.well >= ALIVE.well) this.again = 0; (this.looks ||= []).push([Math.round(100 * pace), broken ? -1 : Math.round(1000 * level), this.sounding(), this.batches ? this.batches.length : 0, this.again || 0, c.state === 'running' ? 1 : 0]); if (this.looks.length > ALIVE.kept) this.looks.shift();
+    this.look = { now, at: c.currentTime, bad: slow ? was.bad + 1 : 0, quiet: silent ? was.quiet + 1 : 0 };
     if ((broken || this.look.bad >= ALIVE.anew || this.look.quiet >= ALIVE.quiet) && (this.again || 0) < ALIVE.most) this.anew(); else if (this.look.bad >= ALIVE.nudge) { if (c.state === 'running') c.suspend().then(() => { if (!this.paused && this.ctx === c) c.resume(); }); else c.resume(); }
   }
+  // How the sound has been, a line for each of the last looks: its clock against the real one (%), how loud (-1: broken), parts sounding, batches kept, times made anew, running or not. Goes along with a copied clip, so silence can be told from a sound that never stopped.
+  health() { return (this.looks || []).map((x) => x.join(' ')).join(','); }
   // All of it built again, on a clock that starts at nought. The recordings are kept.
   anew() {
     const old = this.ctx; this.again = (this.again || 0) + 1; this.ctx = null; try { old.close()?.catch?.(() => {}); } catch { /* it was gone already */ }
-    for (const k of ['alarmed', 'groaned', 'killedAt', 'popped', 'sharded', 'shedAt', 'shotAt', 'smashAt', 'tapped', 'cutLast', 'casting', 'menus', 'reelRun', 'ends', 'rings', 'only', 'ear', 'blown', 'struck', 'spots']) this[k] = undefined; this.start();
+    for (const k of ['alarmed', 'groaned', 'killedAt', 'popped', 'sharded', 'shedAt', 'shotAt', 'smashAt', 'tapped', 'cutLast', 'casting', 'menus', 'reelRun', 'ends', 'rings', 'only', 'ear', 'blown', 'struck', 'spots', 'unplugged', 'batches', 'thin']) this[k] = undefined; this.start();
+  }
+  // Every sound is a little chain of parts, and the browser goes on working out a chain that has ended until it happens to clean up, minutes later in a big run. In Mike's clip of 212 kills that made the work four times as much within 30 s, until no sound came out at all.
+  // So what's made for one event is kept together, and all of it unplugged once the last of it has ended. Anything that's never told to stop keeps its batch.
+  keepTrack(c) {
+    for (const k of ['createGain', 'createBiquadFilter', 'createStereoPanner', 'createDelay', 'createWaveShaper', 'createBufferSource', 'createOscillator']) {
+      const make = c[k].bind(c), source = k === 'createBufferSource' || k === 'createOscillator';
+      c[k] = (...a) => { const n = make(...a), b = this.batch; if (this.lasting) return n; b.nodes.push(n); if (source) { let open = true; b.open++; const stop = n.stop.bind(n); n.stop = (t = 0) => { if (open) b.open--; open = false; b.end = Math.max(b.end, t, c.currentTime); stop(t); }; } return n; };
+    }
+  }
+  newBatch() { if (this.batches && this.batch.nodes.length) this.batches.push(this.batch = { nodes: [], open: 0, end: 0 }); }
+  unplug(now) {
+    if (!this.batches || now - (this.unplugged ?? -9) < OVER.every) return; this.unplugged = now; this.newBatch();
+    this.batches = this.batches.filter((b) => { if (b === this.batch || b.open || b.end + OVER.after > now) return true; for (const n of b.nodes) n.disconnect(); return false; });
   }
   // Every part that's made is noted here, by when it starts and ends.
   note(from, to, into) { (this.ends ||= []).push([from, to]); if (into?.spot) into.spot.until = Math.max(into.spot.until, to); }
   sounding() { const t = this.ctx.currentTime; this.ends = (this.ends || []).filter((e) => e[1] > t); let n = 0; for (const e of this.ends) if (e[0] <= t + 0.05) n++; return n; }
   // Whether there's room for this one.
   fits(e, player) {
-    if (VITAL.includes(e.type) || e.who === 'player') return true; const n = this.sounding(), less = QUIETER.includes(e.type), p = e.point || e.giant?.pos, d = p ? p.distanceTo(player.pos) : 0;
+    if (VITAL.includes(e.type) || e.who === 'player') return true; const n = this.sounding() * (this.thin > this.ctx.currentTime ? 2 : 1), less = QUIETER.includes(e.type), p = e.point || e.giant?.pos, d = p ? p.distanceTo(player.pos) : 0;
     if (less ? n >= (d > ROOM.far ? ROOM.some / 2 : ROOM.some) : n >= ROOM.most && d > ROOM.near) return false; if (e.type !== 'appear' && e.type !== 'fade') return true;
     const t = this.ctx.currentTime; this.rings = (this.rings || []).filter((x) => t - x < ROOM.ring); if (this.rings.length >= ROOM.rings) return false; this.rings.push(t); return true;
   }
@@ -106,7 +125,7 @@ export class Sound {
   get echo() { return this.line('room'); }
   line(to) {
     const c = this.ctx, now = c.currentTime; if (!this.tape || this.behind(this.tape, now) > SLOWED.late) { this.tape = { was: 0, from: now, late: 0, end: now, lines: {} }; this.tapes.push(this.tape); this.windOn(this.tape, now); }
-    const all = this.tape; if (!all.lines[to]) { const l = all.lines[to] = c.createDelay(SLOWED.most); l.connect(this[to]); if (all.end > now) { l.delayTime.setValueAtTime(this.behind(all, now), now); l.delayTime.linearRampToValueAtTime(all.late, all.end); } } return all.lines[to];
+    const all = this.tape; if (!all.lines[to]) { this.lasting = true; const l = all.lines[to] = c.createDelay(SLOWED.most); this.lasting = false; l.connect(this[to]); if (all.end > now) { l.delayTime.setValueAtTime(this.behind(all, now), now); l.delayTime.linearRampToValueAtTime(all.late, all.end); } } return all.lines[to];
   }
   // How far behind a tape is: from `was` at `from` to `late` at `end`, and it stays there till it's wound on.
   behind(t, now) { return now >= t.end ? t.late : t.was + (t.late - t.was) * (now - t.from) / (t.end - t.from); }
@@ -384,7 +403,7 @@ export class Sound {
   limbbreak(e, player, r) { const c = (n, o) => this.clip(n, { into: at, ...o }), at = this.place(e.point, player, 0.8, 90); c('icesmash', { gain: 0.38, rate: 1.1 * r, from: 0.05, high: 220, time: 0.4 }); c('icecrunch', { gain: 0.3, rate: 0.95 * r, time: 0.25 }); c('icefall', { gain: 0.24, rate: 1.15 * r, at: 0.1 }); }
   // The rune blast under a burst.
   play(e, player) {
-    if (!this.ctx) return;
+    if (!this.ctx) return; this.newBatch();
     const far = (p, reach) => (p ? clampv(1 - p.distanceTo(player.pos) / reach) ** 2 : 1), r = 0.94 + Math.random() * 0.12; if (e.punch > 0) this.shove(e, r, player); // every punchy jump, whatever its event
     if (this.blown && e.giant === this.blown.giant && ['kill', 'knee', 'evade', 'drumbreak'].includes(e.type)) { const t = this.ctx.currentTime; for (const g of this.blown.at) { g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.03); } this.blown = null; } // the breath goes out of his horn
     if (e.type === 'kill') this.killedAt = this.ctx.currentTime;
@@ -602,7 +621,7 @@ export class Sound {
   // The steady sounds follow what the player is doing.
   update(her, dead) {
     const p = onFoot(her);
-    if (!this.ctx) return; this.watch(); this.follow(her); if (her.footfall && her.footfall !== this.heard) { this.heard = her.footfall; if (!dead) this.footstep(her.footfall.on, her.footfall.k); } const t = this.ctx.currentTime, set = (n, v, k = 0.06) => n.setTargetAtTime(v, t, k), s = dead ? 0 : clampv((p.speed - 9) / 42);
+    if (!this.ctx) return; this.watch(); this.unplug(this.ctx.currentTime); this.follow(her); if (her.footfall && her.footfall !== this.heard) { this.heard = her.footfall; if (!dead) this.footstep(her.footfall.on, her.footfall.k); } const t = this.ctx.currentTime, set = (n, v, k = 0.06) => n.setTargetAtTime(v, t, k), s = dead ? 0 : clampv((p.speed - 9) / 42);
     const fast = clampv((p.speed - 20) / 40), reel = !dead && p.reeling;
     set(this.wind.g.gain, 0.5 * s ** 1.3, 0.12); set(this.wind.b.frequency, (170 + 620 * fast) * this.rate, 0.12);
     const on = p.wallRun || p.skim, dug = on && on.braking, drag = !dead && (on && on.kind === 'side' || p.wallSlide), knees = !dead && p.grounded && p.sliding; set(this.scrape.g.gain, dug ? 0.3 + 0.35 * fast : drag ? 0.1 + 0.08 * fast : knees ? 0.2 + 0.22 * fast : 0, 0.04); set(this.scrape.b.frequency, (dug ? 700 + 900 * fast : drag ? 1500 + 900 * fast : 520 + 900 * fast) * this.rate, 0.08);
