@@ -179,7 +179,7 @@ function finish() {
 const stone = () => end.enter(view, [...document.querySelectorAll('#sums > div:not([hidden])')].map((d) => [...d.children].map((c) => c.textContent)));
 
 // Clip That: the last half minute again, from the pause or the death screen. The three kept ones open from the main menu.
-const about = () => ({ about: { version: document.lastModified, seed: game.seed, scene: scene && scene.id, lesson: !!lesson } });
+const about = () => ({ about: { version: document.lastModified, seed: game.seed, scene: scene && scene.id, lesson: !!lesson, sound: sound.health() } });
 function clipThat() {
   const clip = film.cut(film.steps - 30 * STEPS, film.steps), dead = screen === 'over', s = Math.floor(Math.min(30 * STEPS, clip.length) / STEPS + 1e-6), more = { ...about(), end: stands(game) }, line = `Midgard Offensive, last ${s} seconds, score ${game.score.toLocaleString('en-US')}`; if (dead) end.leave(); show('clip');
   const said = write(clip, more, line), text = () => said; replay.open(clip, { name: `Last ${s} Seconds`, live: dead ? null : { game }, text, ...saver(clip, `${game.seed}-${film.steps}`, text), done: () => { if (dead) { stone(); show('over'); $('clip2').focus({ preventScroll: true }); return; } show('pause'); $('clip1').focus({ preventScroll: true }); view.update(game, chase, steps.part, 0); view.render(); } });
