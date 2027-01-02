@@ -7,7 +7,7 @@ import { charts, pack, fits, sealed, surfaces, WIDTH } from './bake.js';
 import { SEAL } from './light-seal.js';
 import { THREE, V, clamp01, dir, flat } from '../math.js';
 import { MIRROR, topFirst } from './lake.js';
-import { SUN, NEW, RICH } from './look.js';
+import { SUN, NEW, RICH, CEL } from './look.js';
 import { dice, WOOD, SNOW, FINISH_PARS, WORN, corners } from './finish.js';
 
 const HALF = 212, ASK = typeof location === 'undefined' ? null : new URLSearchParams(location.search), PHONE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -24,10 +24,13 @@ export const HOURS = {
 // What's different with the light worked out ahead of time. The sun stands higher and along the street, so half of the street lies in it. tools/light-bake.cpp has the same sun.
 const AHEAD = { late: { at: [-0.36, 0.50, 0.80], sun: [1.38, 1.08, 0.78], glow: 0xffe2b4, sky: [[-0.1, 0xd2cbd2], [0.02, 0xdccfcd], [0.09, 0xb3bcd8], [0.24, 0x7196d2], [0.5, 0x4470b8], [1, 0x24488c]] }, dusk: {} };
 const TINTS = ['sun', 'up', 'side', 'away', 'warm', 'lift', 'deep', 'fire', 'skin', 'blush', 'low', 'rune', 'rim', 'beam', 'puff'], named = (k) => 't' + k[0].toUpperCase() + k.slice(1);
-const U = { uFine: RICH, uDice: { value: WOOD ? dice() : null }, uFarSun: { value: null }, uFarAt: { value: new THREE.Matrix4() }, uLow: { value: null }, uWide: { value: null }, uFire: { value: null }, uHigh: { value: null }, uBeside: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uReach: { value: [1, 1, 1, 1] }, uFacing: { value: Array.from({ length: 4 }, () => V()) }, uFeet: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, -99, 0, 1)) }, tToSun: { value: V() }, tSunAt: { value: SUN }, uTown: { value: null }, uGround: { value: null }, uRoof: { value: null }, uAir: { value: null }, tWash: { value: 0 }, tInner: { value: 0 }, ...Object.fromEntries(TINTS.map((k) => [named(k), { value: V() }])) };
+const U = { uCel: CEL, uFine: RICH, uDice: { value: WOOD ? dice() : null }, uFarSun: { value: null }, uFarAt: { value: new THREE.Matrix4() }, uLow: { value: null }, uWide: { value: null }, uFire: { value: null }, uHigh: { value: null }, uBeside: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uReach: { value: [1, 1, 1, 1] }, uFacing: { value: Array.from({ length: 4 }, () => V()) }, uFeet: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, -99, 0, 1)) }, tToSun: { value: V() }, tSunAt: { value: SUN }, uTown: { value: null }, uGround: { value: null }, uRoof: { value: null }, uAir: { value: null }, tWash: { value: 0 }, tInner: { value: 0 }, ...Object.fromEntries(TINTS.map((k) => [named(k), { value: V() }])) };
 
 const PARS = `${SNOW ? '#define SNOW_NEW' : ''}
 ${WOOD ? FINISH_PARS : ''}
+#ifndef ICE
+uniform float uCel;
+#endif
 uniform vec3 tSun, tLift, tFire, tSkin, tBlush, tRune, tToSun, tSunAt, tBeam; uniform float tInner; uniform vec4 uFeet[6]; varying vec3 vSpot;
 #ifdef MOVES
 uniform vec4 uBeside[4]; uniform float uReach[4]; uniform vec3 uFacing[4];
@@ -78,7 +81,17 @@ vec3 storybook(vec3 albedo, vec3 direct, vec3 sunIn, vec3 n) {
   vec3 tri = fPlane(vSpot.xz, BAKED == 1 ? 7.5 : 5.0); vec3 flat_ = n; n = normalize(n + vec3(tri.x, 0.0, tri.y) * (BAKED == 1 ? 0.085 : 0.075));
   { float far_ = 1.0 - smoothstep(8.0, 50.0, distance(vSpot, cameraPosition)); if (far_ > 0.0) { vec3 small = fPlane(vSpot.xz + 90.0, 3.1); n = normalize(n + vec3(small.x, 0.0, small.y) * 0.05 * far_); } }
   #endif` : ''}
-  vec3 p = vSpot, b = baked(p, n), light = b, glowing = vec3(0.0); float vis = sunny(albedo, direct, sunIn), lit = min(vis * 1.45, 1.0), full = dot(albedo, vec3(0.3, 0.5, 0.2)); vec3 body = mix(vec3(full), albedo, 0.955);
+  vec3 p = vSpot, b = baked(p, n), light = b, glowing = vec3(0.0); float vis = sunny(albedo, direct, sunIn), lit = min(vis * 1.45, 1.0), rim = 0.0, full = dot(albedo, vec3(0.3, 0.5, 0.2)); vec3 body = mix(vec3(full), albedo, 0.955);
+  if (uCel > 0.5) { // the sun on it, and the shadows over it, told apart, so each gets a clean edge of its own
+    float facing = dot(n, tSunAt), open_ = smoothstep(0.34, 0.66, clamp(dot(direct, vec3(1.0)) / max(dot(albedo * sunIn, vec3(1.0)) * 0.3183 * max(facing, 0.05), 1e-5), 0.0, 1.0));
+    #if BAKED == 3
+    lit = open_ * (0.55 * smoothstep(0.03, 0.07, facing) + 0.55 * smoothstep(0.42, 0.46, facing)); vis = 0.0;
+    vec3 even = 0.5 * (baked(p, vec3(0.577)) + baked(p, vec3(-0.577))); light = b = mix(even, b, 0.2) * mix(vec3(0.56, 0.58, 0.70), vec3(1.12), smoothstep(-0.03, 0.03, n.y * 0.5 + facing));
+    rim = smoothstep(0.56, 0.62, 1.0 - clamp(dot(normalize(vViewPosition), normalize((viewMatrix * vec4(n, 0.0)).xyz)), 0.0, 1.0)) * mix(0.3, 1.0, smoothstep(-0.05, 0.05, facing));
+    #else
+    vis = smoothstep(0.3, 1.0, max(facing, 0.0) * open_); lit = min(vis * 1.45, 1.0);
+    #endif
+  }
   #if BAKED != 3
   { float foot = under(p, n); light *= 1.0 - 0.75 * foot * foot; }
   #endif
@@ -110,7 +123,7 @@ vec3 storybook(vec3 albedo, vec3 direct, vec3 sunIn, vec3 n) {
   { float turn = dot(n.xz - flat_.xz, tToSun.xz); warm *= 1.0 + 0.9 * turn; light *= 1.0 + 0.5 * turn; light = mix(light, light * vec3(1.16, 1.05, 0.99), smoothstep(0.0, 0.2, turn)); light = mix(light, light * vec3(0.90, 0.95, 1.04), smoothstep(0.0, 0.2, -turn)); float hue = fNoise(p.xz * 0.035); light = mix(light, vec3(dot(light, vec3(0.3, 0.5, 0.2))), 0.24) * mix(vec3(1.02, 1.13, 1.09), vec3(1.30, 1.10, 1.08), hue); } // shade drifts between blue and violet
   #endif` : ''}
   warm = mix(warm, warm * tBlush, 4.0 * vis * (1.0 - vis) * 0.45);                    // the edge of a shadow blushes
-  return haze(p) + body * (light + warm) + glowing + tLift * ${WOOD ? '(BAKED == 0 && wood_ ? 0.0 : 1.1)' : '1.1'} * (1.0 - lit) * (1.0 - full) * (1.0 - smoothstep(0.05, 0.75, max(b.r, max(b.g, b.b)))); // deep shade goes violet, never brown
+  return haze(p) + body * (light + warm) + (body * 0.9 + 0.16) * (tSun * 0.7 + light) * rim + glowing + tLift * ${WOOD ? '(BAKED == 0 && wood_ ? 0.0 : 1.1)' : '1.1'} * (1.0 - lit) * (1.0 - full) * (1.0 - smoothstep(0.05, 0.75, max(b.r, max(b.g, b.b)))); // deep shade goes violet, never brown
 }
 #else
 uniform vec3 tUp, tSide, tAway, tWarm, tDeep, tLow; uniform float tWash; uniform sampler2D uLow, uWide, uFire, uHigh;
